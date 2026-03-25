@@ -1,5 +1,12 @@
 import { Product } from './models/product';
-import { signalStore, withState, withComputed, patchState, withMethods, signalMethod } from '@ngrx/signals';
+import {
+    signalStore,
+    withState,
+    withComputed,
+    patchState,
+    withMethods,
+    signalMethod,
+} from '@ngrx/signals';
 import { computed, inject } from '@angular/core';
 import { produce } from 'immer';
 import { Toaster } from './services/toaster';
@@ -9,8 +16,10 @@ import { SignInDialog } from './components/sign-in-dialog/sign-in-dialog';
 import { SignInParams, SignUpParams, User } from './models/user';
 import { Router } from '@angular/router';
 import { Order } from './models/order';
-import { withStorageSync} from '@angular-architects/ngrx-toolkit'
+import { withLocalStorage, withStorageSync } from '@angular-architects/ngrx-toolkit';
 import { AddReviewParams, UserReview } from './models/user-review';
+import { SeoManager } from './services/seo-manager';
+import { sign } from 'crypto';
 
 export type EcommerceState = {
     products: Product[];
@@ -271,7 +280,18 @@ export const EcommerceStore = signalStore(
     selectedProductId: undefined,
     writeReview: false,
    } as EcommerceState),
-   withStorageSync({key: 'modern-store', select: ({wishlistItems, cartItems, user}) => ({wishlistItems, cartItems, user})}),
+   withStorageSync(
+    {
+        key: 'modern-store',
+        autoSync: typeof localStorage !== 'undefined',
+        select: (state: EcommerceState) => ({
+            wishlistItems: state.wishlistItems,
+            cartItems: state.cartItems,
+            user: state.user,
+        }),
+    },
+    withLocalStorage<EcommerceState>(),
+   ),
    withComputed(({ category, products, wishlistItems, cartItems, selectedProductId }) => ({
     filteredProducts: computed(() => {
         if (category() === 'all') return products();
@@ -282,12 +302,29 @@ export const EcommerceStore = signalStore(
     cartCount: computed(() => cartItems().reduce((acc, item) => acc + item.quantity, 0)),
     selectedProduct: computed(() => products().find(p => p.id === selectedProductId())),
    })),
-   withMethods((store, toaster = inject(Toaster), matDialog = inject(MatDialog), router = inject(Router)) => ({
+   withMethods((store, toaster = inject(Toaster), matDialog = inject(MatDialog), seoManager = inject(SeoManager), router = inject(Router)) => ({
+    setProductsListSeoTags: signalMethod<string | undefined>((category) => {
+        const categoryName = category ? category.charAt(0).toUpperCase() + category.slice(1) : 'All Products';
+        const description = category ? `Browse our collection of ${category} products` : 'Browse our collection of products';
+        seoManager.updateSeoTags({
+            title: categoryName,
+            description,
+        });
+    }),
     setCategory: signalMethod<string>((category: string) => {
         patchState(store, { category});
     }),
     setProductId: signalMethod<string>((productId: string) => {
         patchState(store, { selectedProductId: productId });
+    }),
+    setProductSeoTags: signalMethod<Product | undefined>((product) => {
+        if (!product) return;
+        seoManager.updateSeoTags({
+            title: product.name,
+            description: product.description,
+            image: product.imageUrl,
+            type: 'product',
+        });
     }),
     addToWishList:(product: Product) => {
         const updatedWishlistItems = produce(store.wishlistItems(), (draft) => {
